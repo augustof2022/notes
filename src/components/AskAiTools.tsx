@@ -9,6 +9,7 @@ import { Modal } from './Modal';
 import { deleteSealedAiKey, forgetAiKeyLock, loadSealedAiKey, geminiKeyProblem, openAiKey, rememberAiKeyLock, rememberedAiKeyLock, saveSealedAiKey, sealAiKey, unlockAiKey, WrongPassphraseError, type SealedAiKey } from '../lib/ai-key';
 import { askGemini, forgetRoutes, GeminiError, googleAiModeUrl, verifyGeminiKey, type AskRequest } from '../lib/gemini';
 import { answerMarkdown, askSelection, documentAnchor, documentContext, isLearnNote, learnPage, noteText, objectContent, threadContext, type LearnData } from '../lib/ask-ai-scene';
+import { relatedContext } from '../lib/related-context';
 import { pageObject } from '../lib/pdf-model';
 import type { AskImage } from '../lib/gemini';
 import { cleanSelection, LEARN_EDGE, LEARN_EVENT, LEARN_NODE, LEARN_SOURCE_LINE, learnBase, learnEdgeStyle, learnQuestion, placeRightOf, selectionNodeSize, selectionNodeText, type LearnSelection } from '../lib/explain-scene';
@@ -72,7 +73,9 @@ export function AskAiTools({ api, root, client, owner, onMessage }: { api: Excal
    * Explain/Ask on selected words: the note (and the thread it belongs to,
    * back to a sent page) is the context, so the words are explained in the
    * sense they have there. With `object`, the whole selected object is what
-   * it is about: its words, its picture, or a snapshot of a drawing. Ask is
+   * it is about: its words, its picture, or a snapshot of a drawing. Notes
+   * linked to it by any connector, or in the same frame, go along as
+   * background (see relatedContext). Ask is
    * clean (no instruction); the saved instruction is for Explain only.
    */
   async function learnRequest(ask: LearnSelection): Promise<Pending | null> {
@@ -82,6 +85,8 @@ export function AskAiTools({ api, root, client, owner, onMessage }: { api: Excal
     if (!ask.object) {
       const learn = { ...ask, sourceId, selection: cleanSelection(ask.selection), question };
       const context = threadContext(elements, sourceId);
+      // Notes tied to it by a connector or sharing its frame come first, as background for the note itself.
+      context.unshift(...relatedContext(elements, sourceId, context));
       // The highlight's own words are the selection; the page they are on is the context.
       if (fromDocument) { if (context.at(-1) === learn.selection.slice(0, 1500)) context.pop(); context.unshift(fromDocument); }
       return { request: { question: learnQuestion(learn), context, images: [], instruction, mode: ask.kind, focus: learn.selection }, anchorId: sourceId, parentId: sourceId, learn };
@@ -95,6 +100,7 @@ export function AskAiTools({ api, root, client, owner, onMessage }: { api: Excal
     // The object's own words are what it is about, so they are not repeated as context.
     const context = threadContext(elements, sourceId);
     if (!learnPage(target.element) && context.at(-1) === noteText(target.element, elements).slice(0, 1500)) context.pop();
+    context.unshift(...relatedContext(elements, sourceId, [...context, content.text]));
     const page = pageObject(target.element);
     if (fromDocument && !page) context.unshift(fromDocument);
     else if (page) context.unshift(`The person is reading the document “${page.name}”; this is page ${page.page}. Its picture and its words are attached.`);
