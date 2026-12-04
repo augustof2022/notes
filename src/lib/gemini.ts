@@ -26,7 +26,7 @@ export class GeminiError extends Error {
   constructor(message: string, readonly kind: 'key' | 'quota' | 'unavailable' | 'blocked' | 'network' | 'slow' | 'other', readonly detail = '', readonly quota: QuotaWindow = 'unknown', readonly retrySeconds = 0) { super(message); }
 }
 
-const BASE = 'You answer questions written on a personal note board, in Markdown. Use the attached notes and images as context when the question refers to "this" or "that".';
+const BASE = 'You answer questions written on a personal note board, in Markdown. Use the attached notes and images as context when the question refers to "this" or "that". Connected or same-frame notes are background for which sense is meant.';
 /** Used only where the person's own instruction says nothing about length or format. */
 const DEFAULTS = "Defaults (the person's own instruction, if any, overrides them): a direct answer first, then short bullet points only if they help. No preamble.";
 const EXPLAIN = 'The person selected words in a note and asked you to explain them, in the sense they have in that note. After the explanation, add one line that starts with "Origin:" and gives the real etymology of the words. If you do not know a real etymology, write instead one line that starts with "Memory hook (made up):" with a short invented story that anchors the meaning; never present a made-up origin as real.';
