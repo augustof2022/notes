@@ -32,6 +32,8 @@ function selectedDiagram(elements: readonly ExcalidrawElement[], state: AppState
     node,
     edge: !objects.length && only?.type === 'arrow' && readDiagramData(only)?.kind === 'edge' ? only as ExcalidrawArrowElement : null,
     object: !node && objects.length === 1 && !elements.some(element => state.selectedElementIds[element.id] && readDiagramData(connectionPrimary(element, elements))?.kind === 'edge') ? objects[0] : null,
+    /** Two or more objects (or groups): Explain and Ask take them all together. */
+    many: objects.length > 1 ? objects : null,
   };
 }
 function labelOf(elements: readonly ExcalidrawElement[], node: ExcalidrawElement) {
@@ -79,7 +81,7 @@ export function DiagramTools({ api, root, onMessage }: { api: ExcalidrawImperati
   const [pointer, setPointer] = useState<[number, number] | null>(null);
   const [host, setHost] = useState<Element | null>(null);
   const [mobileActionSlot, setMobileActionSlot] = useState<HTMLDivElement | null>(null);
-  /** Ask on a whole object: which object the prompt box is open for, and what is typed. */
+  /** Ask on a whole object (or several, keyed by their ids): which the prompt box is open for, and what is typed. */
   const [askFor, setAskFor] = useState<string | null>(null), [prompt, setPrompt] = useState('');
   const activeDiagram = useRef<string | null>(existing?.diagramId || null);
   const [snapshot, setSnapshot] = useState<{ elements: readonly ExcalidrawElement[]; state: AppState; key: string }>(() => ({ elements: api.getSceneElements(), state: api.getAppState(), key: '' }));
@@ -396,7 +398,12 @@ export function DiagramTools({ api, root, onMessage }: { api: ExcalidrawImperati
 
   const bounds = root?.getBoundingClientRect();
   const project = (point: [number, number]): [number, number] => [(point[0] + snapshot.state.scrollX) * snapshot.state.zoom.value + snapshot.state.offsetLeft - (bounds?.left || 0), (point[1] + snapshot.state.scrollY) * snapshot.state.zoom.value + snapshot.state.offsetTop - (bounds?.top || 0)];
-  const chosenGeometry = selection.object?.geometry || chosen;
+  const many = selection.many;
+  const manyBox = many && (() => {
+    const [left, top, right, bottom] = [Math.min(...many.map(item => item.bounds[0])), Math.min(...many.map(item => item.bounds[1])), Math.max(...many.map(item => item.bounds[2])), Math.max(...many.map(item => item.bounds[3]))];
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  })();
+  const chosenGeometry = selection.object?.geometry || chosen || manyBox;
   const nodeCenter = chosenGeometry && project([chosenGeometry.x + chosenGeometry.width / 2, chosenGeometry.y]);
   const editorTop = (root?.querySelector('.excalidraw')?.getBoundingClientRect().top || bounds?.top || 0) - (bounds?.top || 0);
   const actionHeight = selection.node && enabled ? 152 : 52;
@@ -411,10 +418,12 @@ export function DiagramTools({ api, root, onMessage }: { api: ExcalidrawImperati
   const selectedConnection = selection.edge ? settingsOf(selection.edge) : connection;
   const nodeTools = !!selection.node && enabled;
   const aiTarget = selection.node || selection.object?.element || null;
-  const showActions = (enabled || selection.object || selection.node || selection.edge?.customData?.noteDiagram?.universal) && !panel && !placing && !sourceId && chosen && !snapshot.state.editingTextElement && snapshot.state.cursorButton !== 'down';
+  const manyIds = many ? many.map(item => item.element.id) : null;
+  const aiKey = aiTarget?.id || manyIds?.join(',') || null;
+  const showActions = (((enabled || selection.object || selection.node || selection.edge?.customData?.noteDiagram?.universal) && chosen) || many) && !panel && !placing && !sourceId && !snapshot.state.editingTextElement && snapshot.state.cursorButton !== 'down';
   const learnObject = (kind: 'explain' | 'ask', question?: string) => {
-    if (!aiTarget) return false;
-    const detail = { kind, sourceId: aiTarget.id, selection: '', question, object: true, accepted: false };
+    if (!aiTarget && !manyIds) return false;
+    const detail = { kind, sourceId: aiTarget?.id || manyIds![0], ...(manyIds && !aiTarget ? { sourceIds: manyIds } : {}), selection: '', question, object: true, accepted: false };
     root?.dispatchEvent(new CustomEvent(LEARN_EVENT, { detail }));
     return detail.accepted;
   };
@@ -424,28 +433,29 @@ export function DiagramTools({ api, root, onMessage }: { api: ExcalidrawImperati
   const aiPage = aiTarget && pageObject(aiTarget);
   const aiButtons = <>
     {aiPage && <button className="note-text-ai" aria-label="Select words on this page" title="Select words on the page to copy, highlight, Explain or Ask" onClick={() => root?.dispatchEvent(new CustomEvent(PDF_TEXT_EVENT, { detail: { elementId: aiTarget!.id } }))}><TextSelect size={14} />Select text</button>}
-    <button className="note-text-ai is-primary" aria-label="Explain the selected object" title="Explain this object in a new connected note" onClick={() => learnObject('explain')}><Sparkles size={14} />Explain</button>
-    <button className="note-text-ai" aria-label="Ask about the selected object" title="Ask your own question about this object" onClick={() => { setPrompt(''); setAskFor(aiTarget?.id || null); }}><MessageCircleQuestion size={14} />Ask</button>
+    <button className="note-text-ai is-primary" aria-label={manyIds ? `Explain the ${manyIds.length} selected objects` : 'Explain the selected object'} title={manyIds ? 'Explain these objects together in a new note connected to each' : 'Explain this object in a new connected note'} onClick={() => learnObject('explain')}><Sparkles size={14} />Explain</button>
+    <button className="note-text-ai" aria-label={manyIds ? `Ask about the ${manyIds.length} selected objects` : 'Ask about the selected object'} title={manyIds ? 'Ask your own question about these objects together' : 'Ask your own question about this object'} onClick={() => { setPrompt(''); setAskFor(aiKey); }}><MessageCircleQuestion size={14} />Ask</button>
   </>;
   const divider = <span className="note-text-ai-divider" aria-hidden />;
   const connect = <button className={mobileActionSlot ? 'diagram-span' : undefined} onClick={beginConnection}><Link2 size={14} />Add connection</button>;
   // Desktop: Add connection | Explain Ask. Phone and the node grid: Explain Ask first, then the rest (as in the text bar).
   const actions = nodeTools ? <>{aiButtons}{divider}<button onClick={() => chooseRelated('sibling')}><Plus size={14} />Add sibling</button><button onClick={() => chooseRelated('child')}><GitBranch size={14} />Add child</button><button onClick={beginConnection}><Link2 size={14} />Add connection</button><button onClick={openPanel}><Shapes size={14} />Edit shape</button></>
     : aiTarget ? (mobileActionSlot ? <>{aiButtons}{divider}{connect}</> : <>{connect}{divider}{aiButtons}</>)
+    : manyIds ? aiButtons
     : <><button onClick={editBends}><GitBranch size={14} />Edit bends</button><button onClick={() => editLabel(selection.edge!)}><Type size={14} />Label</button><button onClick={openPanel}><SlidersHorizontal size={14} />Line options</button></>;
-  const actionLabel = nodeTools ? 'Selected diagram shape actions' : aiTarget ? 'Selected object actions' : 'Selected diagram connection actions';
+  const actionLabel = nodeTools ? 'Selected diagram shape actions' : aiTarget ? 'Selected object actions' : manyIds ? 'Selected objects actions' : 'Selected diagram connection actions';
   // A different selection closes the prompt box, so it never asks about the wrong object.
-  useEffect(() => { if (askFor && aiTarget?.id !== askFor) { setAskFor(null); setPrompt(''); } }, [aiTarget?.id]);
-  const askTarget = askFor && aiTarget?.id === askFor ? aiTarget : null;
+  useEffect(() => { if (askFor && aiKey !== askFor) { setAskFor(null); setPrompt(''); } }, [aiKey]);
+  const askTarget = askFor && aiKey === askFor ? aiTarget : null, askMany = !!askFor && aiKey === askFor && !aiTarget && !!manyIds;
   const askWords = askTarget ? noteText(askTarget, snapshot.elements) : '';
   const askPage = askTarget && pageObject(askTarget);
-  const askAbout = askPage ? `page ${askPage.page} of “${askPage.name.length > 40 ? `${askPage.name.slice(0, 39)}…` : askPage.name}”` : askWords ? `“${askWords.length > 60 ? `${askWords.slice(0, 59)}…` : askWords}”` : askTarget?.type === 'image' ? 'this image' : 'this drawing';
+  const askAbout = askMany ? `${manyIds!.length} selected objects` : askPage ? `page ${askPage.page} of “${askPage.name.length > 40 ? `${askPage.name.slice(0, 39)}…` : askPage.name}”` : askWords ? `“${askWords.length > 60 ? `${askWords.slice(0, 59)}…` : askWords}”` : askTarget?.type === 'image' ? 'this image' : 'this drawing';
   const askWidth = Math.min(380, (bounds?.width || 400) - 16), askHeight = 128;
   const objectBottom = chosenGeometry && project([chosenGeometry.x, chosenGeometry.y + chosenGeometry.height])[1];
   const askAbove = nodeCenter ? nodeCenter[1] - askHeight - 8 : 0, roomAbove = askAbove >= editorTop + 72;
   const askPosition = nodeCenter && { width: askWidth, left: Math.max(8, Math.min((bounds?.width || 400) - askWidth - 8, nodeCenter[0] - askWidth / 2)),
     top: Math.max(editorTop + 72, Math.min((bounds?.height || 600) - askHeight - 8, roomAbove ? askAbove : (objectBottom || 0) + 8)) };
-  const askForm = askTarget && <form className={`note-text-ask diagram-object-ask${mobileActionSlot ? ' is-inline' : ''}`} style={mobileActionSlot ? undefined : askPosition || undefined} onSubmit={event => { event.preventDefault(); sendAsk(); }}>
+  const askForm = (askTarget || askMany) && <form className={`note-text-ask diagram-object-ask${mobileActionSlot ? ' is-inline' : ''}`} style={mobileActionSlot ? undefined : askPosition || undefined} onSubmit={event => { event.preventDefault(); sendAsk(); }}>
     <span className="note-text-ask-about" title={askWords || askAbout}><MessageCircleQuestion size={14} /><span>Ask about <b>{askAbout}</b></span></span>
     <div className="note-text-ask-row"><textarea aria-label="Your prompt" rows={1} maxLength={2000} value={prompt} autoFocus placeholder="Your prompt" onChange={event => { setPrompt(event.target.value); event.target.style.height = 'auto'; event.target.style.height = `${Math.min(120, event.target.scrollHeight)}px`; }}
       onKeyDown={event => { event.stopPropagation(); if (event.nativeEvent.isComposing || event.keyCode === 229) return; if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendAsk(); } if (event.key === 'Escape') { event.preventDefault(); closeAsk(); } }} />

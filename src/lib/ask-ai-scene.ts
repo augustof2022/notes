@@ -134,3 +134,29 @@ export function documentAnchor(elements: readonly ExcalidrawElement[], element: 
   if (!page || !element) return null;
   return { x: page.x, y: element.y, width: page.width };
 }
+
+/** Several selected objects for one Explain/Ask: each object's words under its own heading, and its pictures. */
+export interface ObjectsContent { text: string; images: AskImage[]; skippedImages: number; snapshots: ExcalidrawElement[][]; count: number }
+
+/**
+ * Explain/Ask on several objects at once. Each object (or group) is read like
+ * `objectContent` and numbered in reading order, so Gemini can compare them
+ * ("Object 1", "Object 2"…). Pictures go as they are, at most three in all;
+ * wordless drawings are returned in `snapshots` (members of each) and take a
+ * picture slot each, while slots remain. Words are capped like one object's.
+ */
+export function objectsContent(elements: readonly ExcalidrawElement[], objects: readonly (readonly ExcalidrawElement[])[], files: BinaryFiles): ObjectsContent {
+  const top = (members: readonly ExcalidrawElement[]) => [Math.min(...members.map(element => element.y)), Math.min(...members.map(element => element.x))];
+  const ordered = objects.filter(members => members.length).map(members => ({ members, at: top(members) })).sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1]);
+  const sections: string[] = [], images: AskImage[] = [], snapshots: ExcalidrawElement[][] = [];
+  let skippedImages = 0;
+  ordered.forEach(({ members }, index) => {
+    const content = objectContent(elements, members, files);
+    const kind = content.kind === 'text' ? '' : content.kind === 'image' ? ' (a picture)' : ' (a drawing)';
+    const words = content.text || (content.kind === 'image' ? '[picture attached]' : '[drawing attached as a picture]');
+    sections.push(`Object ${index + 1}${kind}:\n${words}`);
+    for (const image of content.images) { if (images.length + snapshots.length < MAX_IMAGES) images.push(image); else skippedImages++; }
+    if (content.snapshot) { if (images.length + snapshots.length < MAX_IMAGES) snapshots.push(content.members); else skippedImages++; }
+  });
+  return { text: sections.join('\n\n').slice(0, MAX_OBJECT_TEXT), images, skippedImages, snapshots, count: ordered.length };
+}

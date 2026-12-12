@@ -135,6 +135,9 @@ it('explains selected words without search, with the person’s instruction firs
   expect(picture).toContain('picture or drawing');
   expect(picture).not.toContain('Origin:');
   expect(systemText({}).startsWith('You answer questions')).toBe(true);
+  const objects = systemText({ objects: true });
+  expect(objects).toContain('how they relate to each other');
+  expect(objects).not.toContain('Origin:');
   expect(systemText({ instruction: 'x'.repeat(3000) }).length).toBeLessThan(3000);
 });
 

@@ -17,8 +17,8 @@ export interface AskImage { mimeType: string; data: string }
  * the saved instruction, fast and without search.
  */
 export type AskMode = 'ask' | 'explain';
-/** `focus`: the words selected (a note's words, or a whole text box). `picture`: Explain is about a picture or drawing, not words. */
-export interface AskRequest { question: string; context: string[]; images: AskImage[]; instruction?: string; mode?: AskMode; focus?: string; picture?: boolean }
+/** `focus`: the words selected (a note's words, or a whole text box). `picture`: Explain is about a picture or drawing, not words. `objects`: Explain is about several selected objects together. */
+export interface AskRequest { question: string; context: string[]; images: AskImage[]; instruction?: string; mode?: AskMode; focus?: string; picture?: boolean; objects?: boolean }
 export interface AskAnswer { text: string; sources: { title: string; url: string }[]; searched: boolean; model?: string }
 
 export type QuotaWindow = 'minute' | 'day' | 'none' | 'unknown';
@@ -32,6 +32,8 @@ const DEFAULTS = "Defaults (the person's own instruction, if any, overrides them
 const EXPLAIN = 'The person selected words in a note and asked you to explain them, in the sense they have in that note. After the explanation, add one line that starts with "Origin:" and gives the real etymology of the words. If you do not know a real etymology, write instead one line that starts with "Memory hook (made up):" with a short invented story that anchors the meaning; never present a made-up origin as real.';
 /** Explain on a picture or drawing: no word origin, since there are no words to trace. */
 const EXPLAIN_PICTURE = 'The person selected a picture or drawing on their board and asked you to explain it: what it shows and what it means, in the sense it has among their notes.';
+/** Explain on several selected objects: each, then how they fit together; no word origin. */
+const EXPLAIN_OBJECTS = 'The person selected several objects on their board (numbered Object 1, Object 2…; pictures and drawings are attached in that order) and asked you to explain them together: what each one is, briefly, then how they relate to each other, in the sense they have among their notes.';
 export const MAX_INSTRUCTION = 2000;
 
 /**
@@ -39,10 +41,10 @@ export const MAX_INSTRUCTION = 2000;
  * instruction comes first and wins over the app's defaults (it used to come
  * last and lose to "reply concisely", so it looked ignored).
  */
-export function systemText(request: Pick<AskRequest, 'instruction' | 'picture'>) {
+export function systemText(request: Pick<AskRequest, 'instruction' | 'picture' | 'objects'>) {
   const own = (request.instruction || '').trim().slice(0, MAX_INSTRUCTION);
   return [own ? `The person's own instruction for HOW to answer (style, tone, length, format). Follow it over the defaults below. It never changes WHAT to answer: always answer the question actually asked.\n${own}` : '',
-    BASE, request.picture ? EXPLAIN_PICTURE : EXPLAIN, DEFAULTS].filter(Boolean).join('\n\n');
+    BASE, request.objects ? EXPLAIN_OBJECTS : request.picture ? EXPLAIN_PICTURE : EXPLAIN, DEFAULTS].filter(Boolean).join('\n\n');
 }
 
 /**
