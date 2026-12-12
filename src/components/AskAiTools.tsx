@@ -8,12 +8,12 @@ import { ChevronDown, ExternalLink, KeyRound, Loader2, Sparkles, X } from 'lucid
 import { Modal } from './Modal';
 import { deleteSealedAiKey, forgetAiKeyLock, loadSealedAiKey, geminiKeyProblem, openAiKey, rememberAiKeyLock, rememberedAiKeyLock, saveSealedAiKey, sealAiKey, unlockAiKey, WrongPassphraseError, type SealedAiKey } from '../lib/ai-key';
 import { askGemini, forgetRoutes, GeminiError, googleAiModeUrl, verifyGeminiKey, type AskRequest } from '../lib/gemini';
-import { answerMarkdown, askSelection, documentAnchor, documentContext, isLearnNote, learnPage, noteText, objectContent, threadContext, type LearnData } from '../lib/ask-ai-scene';
+import { answerMarkdown, askSelection, documentAnchor, documentContext, isLearnNote, learnPage, noteText, objectContent, objectsContent, threadContext, type LearnData } from '../lib/ask-ai-scene';
 import { relatedContext } from '../lib/related-context';
 import { pageObject } from '../lib/pdf-model';
 import type { AskImage } from '../lib/gemini';
 import { cleanSelection, LEARN_EDGE, LEARN_EVENT, LEARN_NODE, LEARN_SOURCE_LINE, learnBase, learnEdgeStyle, learnQuestion, placeRightOf, selectionNodeSize, selectionNodeText, type LearnSelection } from '../lib/explain-scene';
-import { connectionTarget } from '../lib/connection-targets';
+import { connectionTarget, type ConnectionTarget } from '../lib/connection-targets';
 import { attachDiagramEdge, createObjectConnection } from '../lib/diagram-scene';
 import { FEYNMAN_INSTRUCTION, readAiInstruction, saveAiInstruction } from '../lib/ai-instruction';
 import { jotPlacement } from '../lib/jot-layout';
@@ -25,6 +25,12 @@ type Dialog = { mode: 'setup' | 'unlock' | 'manage' | 'ask'; message?: string } 
 /** For Explain/Ask on selected words: the selection, and the node made for it once the key is ready. */
 interface Pending { request: AskRequest; anchorId: string | null; parentId?: string; learn?: LearnSelection & { nodeId?: string; added?: string[]; chip?: string } }
 export { LEARN_EVENT };
+
+/** The box around several objects, for placing the chip to their right (vertically, level with the topmost). */
+function spanOf(boxes: readonly { x: number; y: number; width: number; height: number }[]) {
+  const left = Math.min(...boxes.map(box => box.x)), top = Math.min(...boxes.map(box => box.y)), right = Math.max(...boxes.map(box => box.x + box.width));
+  return { x: left, y: top, width: right - left };
+}
 
 /**
  * Ask AI writes Gemini's answer onto the board as a new note. Each account
@@ -92,6 +98,7 @@ export function AskAiTools({ api, root, client, owner, onMessage }: { api: Excal
       return { request: { question: learnQuestion(learn), context, images: [], instruction, mode: ask.kind, focus: learn.selection }, anchorId: sourceId, parentId: sourceId, learn };
     }
     if (!target) return null;
+    if ((ask.sourceIds?.length || 0) > 1) return objectsRequest(ask, question, instruction);
     const groupId = target.groupId;
     const members = groupId ? elements.filter(element => !element.isDeleted && element.groupIds?.includes(groupId) && !(element.type === 'text' && element.containerId) && !element.customData?.noteRichTextRender) : [target.element];
     const content = objectContent(elements, members, api.getFiles());
@@ -107,6 +114,35 @@ export function AskAiTools({ api, root, client, owner, onMessage }: { api: Excal
     const chip = page ? `Page ${page.page} · ${page.name.length > 40 ? `${page.name.slice(0, 39)}…` : page.name}` : content.text ? undefined : content.kind === 'image' ? 'Picture' : 'Drawing';
     const learn = { ...ask, sourceId, selection: content.text, question, chip };
     return { request: { question: learnQuestion(learn), context, images, instruction, mode: ask.kind, focus: content.text, picture: !content.text }, anchorId: sourceId, parentId: sourceId, learn };
+  }
+  /**
+   * Explain/Ask on several selected objects at once: each one's words (or
+   * picture, or a snapshot of a drawing) goes as "Object 1", "Object 2"… in
+   * reading order, so the answer can compare or connect them. Notes tied to
+   * any of them, and the threads they belong to, go along as background.
+   */
+  async function objectsRequest(ask: LearnSelection, question: string | undefined, instruction: string | undefined): Promise<Pending | null> {
+    const elements = api.getSceneElements(), seen = new Set<string>(), targets: ConnectionTarget[] = [];
+    for (const id of ask.sourceIds || []) {
+      const target = connectionTarget(elements, id), key = target && (target.groupId || target.element.id);
+      if (target && key && !seen.has(key)) { seen.add(key); targets.push(target); }
+    }
+    if (targets.length < 2) return targets.length ? learnRequest({ ...ask, sourceId: targets[0].element.id, sourceIds: undefined }) : null;
+    const membersOf = (target: ConnectionTarget) => target.groupId ? elements.filter(element => !element.isDeleted && element.groupIds?.includes(target.groupId!) && !(element.type === 'text' && element.containerId) && !element.customData?.noteRichTextRender) : [target.element];
+    const content = objectsContent(elements, targets.map(membersOf), api.getFiles());
+    const images = [...content.images];
+    for (const members of content.snapshots) images.push(...await snapshot(members));
+    if (content.skippedImages) onMessage(`${content.skippedImages} picture${content.skippedImages === 1 ? ' was' : 's were'} not sent: three pictures at most go with one question.`);
+    const own = new Set(targets.map(target => noteText(target.element, elements).slice(0, 1500)));
+    const context: string[] = [];
+    const add = (items: readonly string[]) => { for (const item of items) if (item && !own.has(item) && !context.includes(item)) context.push(item); };
+    for (const target of targets) add(threadContext(elements, target.element.id));
+    for (const target of targets) add(relatedContext(elements, target.element.id, [...context, ...own, content.text]));
+    const ids = targets.map(target => target.element.id);
+    const learn = { ...ask, sourceId: ids[0], sourceIds: ids, selection: content.text, question, chip: `${content.count} objects` };
+    // Explain sends no "Selected:" part, so the objects travel in the question itself.
+    const explain = `Explain these ${content.count} selected objects and how they relate to each other.\n\n${content.text}`;
+    return { request: { question: ask.kind === 'explain' ? explain : learnQuestion(learn), context, images, instruction, mode: ask.kind, focus: content.text, objects: true }, anchorId: ids[0], parentId: ids[0], learn };
   }
   /** A picture of a drawing or wordless shape, for Gemini to look at (white background, at most 1600 px). */
   async function snapshot(members: readonly ExcalidrawElement[]): Promise<AskImage[]> {
@@ -184,13 +220,18 @@ export function AskAiTools({ api, root, client, owner, onMessage }: { api: Excal
     const label = (source.element.type === 'text' ? source.element : elements.find(item => item.type === 'text' && item.containerId === source.element.id)) as ExcalidrawTextElement | undefined;
     const base = learnBase({ fontSize: label?.fontSize, customData: source.element.customData }), k = base / 20;
     const text = selectionNodeText(learn.selection, learn.kind === 'ask' ? learn.question : undefined, learn.chip);
-    const size = selectionNodeSize(text, base), place = placeRightOf(documentAnchor(elements, source.element) || source.geometry, size, elements, LEARN_NODE.gapSource * k, LEARN_NODE.gapStack * k);
+    // Several objects: the chip goes to the right of all of them, joined to each one.
+    const sources = (learn.sourceIds?.length || 0) > 1 ? learn.sourceIds!.map(id => connectionTarget(elements, id)).filter((item): item is NonNullable<typeof item> => !!item) : [source];
+    const box = sources.length > 1 ? spanOf(sources.map(item => item.geometry)) : documentAnchor(elements, source.element) || source.geometry;
+    const size = selectionNodeSize(text, base), place = placeRightOf(box, size, elements, LEARN_NODE.gapSource * k, LEARN_NODE.gapStack * k);
     const created = convertToExcalidrawElements([{ type: 'rectangle', ...place, ...size, strokeColor: LEARN_NODE.stroke, backgroundColor: LEARN_NODE.fill, fillStyle: 'solid', strokeWidth: LEARN_NODE.chipStrokeWidth,
       roughness: 0, roundness: LEARN_NODE.roundness, customData: { noteAi: { question: text.slice(0, 500), at: new Date().toISOString(), parentId: source.element.id, role: 'selection', kind: learn.kind, selection: learn.selection, base } satisfies LearnData },
       label: { text, fontSize: base, fontFamily: label?.fontFamily || state.currentItemFontFamily, strokeColor: LEARN_NODE.text, textAlign: 'left', verticalAlign: 'middle' } }]);
     const node = created.find(element => element.type === 'rectangle')!;
     // EVENTUALLY folds the chip into the answer's undo step: one Ctrl+Z removes the whole branch.
-    learn.added = [...created, ...link(source.element.id, node.id, created, LEARN_SOURCE_LINE, CaptureUpdateAction.EVENTUALLY)].map(element => element.id);
+    const lines = link(sources[0].element.id, node.id, created, LEARN_SOURCE_LINE, CaptureUpdateAction.EVENTUALLY);
+    for (const other of sources.slice(1)) lines.push(...link(other.element.id, node.id, [], LEARN_SOURCE_LINE, CaptureUpdateAction.EVENTUALLY));
+    learn.added = [...created, ...lines].map(element => element.id);
     requestAnimationFrame(() => api.scrollToContent(node, { fitToContent: false, animate: true }));
     return node.id;
   }

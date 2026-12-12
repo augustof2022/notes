@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import type { BinaryFiles } from '@excalidraw/excalidraw/types';
-import { answerMarkdown, askSelection, isLearnNote, objectContent, readLearnPage, threadContext, threadPath } from './ask-ai-scene';
+import { answerMarkdown, askSelection, isLearnNote, objectContent, objectsContent, readLearnPage, threadContext, threadPath } from './ask-ai-scene';
 
 const el = (patch: object) => ({ isDeleted: false, x: 0, y: 0, width: 10, height: 10, customData: {}, ...patch }) as unknown as ExcalidrawElement;
 
@@ -69,4 +69,23 @@ it('reads a whole selected object: a text box or shape label as words, a picture
   // A picture Gemini cannot take as it is (SVG) goes as a snapshot instead of being refused.
   const svg = el({ id: 'svg', type: 'image', fileId: 's' }), svgFiles = { s: { dataURL: 'data:image/svg+xml;base64,BBBB' } } as unknown as BinaryFiles;
   expect(objectContent([svg], [svg], svgFiles)).toMatchObject({ images: [], snapshot: true, kind: 'image' });
+});
+
+it('numbers several selected objects in reading order and keeps at most three pictures', () => {
+  const lower = el({ id: 'lower', type: 'text', text: 'Payroll', originalText: 'Payroll', y: 300 });
+  const upper = el({ id: 'upper', type: 'text', text: 'Budget', originalText: 'Budget', y: 10 });
+  const photo = el({ id: 'photo', type: 'image', fileId: 'f', y: 100 });
+  const sketch = el({ id: 'sketch', type: 'freedraw', y: 200 });
+  const photos = ['a', 'b', 'c'].map((id, i) => el({ id, type: 'image', fileId: 'f', y: 400 + i }));
+  const files = { f: { dataURL: 'data:image/png;base64,AAAA' } } as unknown as BinaryFiles;
+  const all = [lower, upper, photo, sketch, ...photos];
+  const picked = objectsContent(all, [[lower], [upper], [photo], [sketch]], files);
+  expect(picked.count).toBe(4);
+  expect(picked.text).toBe('Object 1:\nBudget\n\nObject 2 (a picture):\n[picture attached]\n\nObject 3 (a drawing):\n[drawing attached as a picture]\n\nObject 4:\nPayroll');
+  expect(picked.images).toHaveLength(1);
+  expect(picked.snapshots).toEqual([[sketch]]);
+  const many = objectsContent(all, [[upper], ...photos.map(p => [p]), [sketch]], files);
+  expect(many.images).toHaveLength(2);
+  expect(many.snapshots).toEqual([[sketch]]);
+  expect(many.skippedImages).toBe(1);
 });
