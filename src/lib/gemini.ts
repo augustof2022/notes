@@ -34,7 +34,8 @@ const EXPLAIN = 'The person selected words in a note and asked you to explain th
 const EXPLAIN_PICTURE = 'The person selected a picture or drawing on their board and asked you to explain it: what it shows and what it means, in the sense it has among their notes.';
 /** Explain on several selected objects: each, then how they fit together; no word origin. */
 const EXPLAIN_OBJECTS = 'The person selected several objects on their board (numbered Object 1, Object 2…; pictures and drawings are attached in that order) and asked you to explain them together: what each one is, briefly, then how they relate to each other, in the sense they have among their notes.';
-export const MAX_INSTRUCTION = 2000;
+/** Room for a long instruction plus a pasted voice guide (it was 2000 and cut instructions off). */
+export const MAX_INSTRUCTION = 30000;
 
 /**
  * Explain only (Ask sends no system instruction). The person's own
