@@ -7,7 +7,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { ChevronDown, ExternalLink, KeyRound, Loader2, Sparkles, X } from 'lucide-react';
 import { Modal } from './Modal';
 import { deleteSealedAiKey, forgetAiKeyLock, loadSealedAiKey, geminiKeyProblem, openAiKey, rememberAiKeyLock, rememberedAiKeyLock, saveSealedAiKey, sealAiKey, unlockAiKey, WrongPassphraseError, type SealedAiKey } from '../lib/ai-key';
-import { askGemini, forgetRoutes, GeminiError, googleAiModeUrl, verifyGeminiKey, type AskRequest } from '../lib/gemini';
+import { askGemini, forgetRoutes, GeminiError, googleAiModeUrl, verifyGeminiKey, MAX_INSTRUCTION, type AskRequest } from '../lib/gemini';
 import { answerMarkdown, askSelection, documentAnchor, documentContext, isLearnNote, learnPage, noteText, objectContent, objectsContent, threadContext, type LearnData } from '../lib/ask-ai-scene';
 import { relatedContext } from '../lib/related-context';
 import { pageObject } from '../lib/pdf-model';
@@ -312,7 +312,8 @@ function InstructionField() {
   const change = (value: string) => { setText(value); saveAiInstruction(value); };
   return <div className="ask-ai-instruction">
     <label>Explain instruction<small>Sent with every Explain and followed over the app's own defaults. Ask sends no instruction: only what you selected and your prompt. Saved in this browser as you type.</small>
-      <textarea rows={4} maxLength={2000} value={text} placeholder="For example: explain like Feynman, plain words, one everyday picture." onChange={event => change(event.target.value)} /></label>
+      <textarea rows={8} maxLength={MAX_INSTRUCTION} value={text} placeholder="For example: explain like Feynman, plain words, one everyday picture." onChange={event => change(event.target.value)} /></label>
+    <p className={`ask-ai-instruction-count${text.length > MAX_INSTRUCTION * 0.9 ? ' near' : ''}`} aria-live="polite">{text.length.toLocaleString()} / {MAX_INSTRUCTION.toLocaleString()} characters</p>
     {!text.trim() && <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => change(FEYNMAN_INSTRUCTION)}>Use Feynman style</button></div>}
   </div>;
 }

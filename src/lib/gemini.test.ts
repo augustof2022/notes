@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { askGemini, geminiBody, GeminiError, googleAiModeUrl, forgetRoutes, forgetThinking, mergeStreamChunks, routeOrder, sseChunks, systemText, thinkingConfig, verifyGeminiKey } from './gemini';
+import { askGemini, MAX_INSTRUCTION, geminiBody, GeminiError, googleAiModeUrl, forgetRoutes, forgetThinking, mergeStreamChunks, routeOrder, sseChunks, systemText, thinkingConfig, verifyGeminiKey } from './gemini';
 
 // Routes that failed rest between questions; each test starts fresh.
 beforeEach(() => forgetRoutes());
@@ -138,7 +138,8 @@ it('explains selected words without search, with the person’s instruction firs
   const objects = systemText({ objects: true });
   expect(objects).toContain('how they relate to each other');
   expect(objects).not.toContain('Origin:');
-  expect(systemText({ instruction: 'x'.repeat(3000) }).length).toBeLessThan(3000);
+  expect(systemText({ instruction: 'x'.repeat(MAX_INSTRUCTION + 5000) }).length).toBeLessThan(MAX_INSTRUCTION + 5000);
+  expect(systemText({ instruction: `${'x'.repeat(2500)}END` })).toContain('END');
 });
 
 it('sends Ask clean: no system instruction, only the context, what was selected, and the prompt as typed', async () => {
