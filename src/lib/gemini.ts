@@ -12,13 +12,14 @@ const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
 export interface AskImage { mimeType: string; data: string }
 /**
  * 'ask' (the default) is clean: only the context, what was selected, and the
- * person's prompt as typed; no system instruction (Renz, 2026-11-20).
+ * person's prompt as typed (Renz, 2026-11-20). Its only system text is the
+ * person's own voice and tone, when they saved one (Renz, 2026-12-13).
  * 'explain' explains selected words or a picture, with the app's rules and
  * the saved instruction, fast and without search.
  */
 export type AskMode = 'ask' | 'explain';
-/** `focus`: the words selected (a note's words, or a whole text box). `picture`: Explain is about a picture or drawing, not words. `objects`: Explain is about several selected objects together. */
-export interface AskRequest { question: string; context: string[]; images: AskImage[]; instruction?: string; mode?: AskMode; focus?: string; picture?: boolean; objects?: boolean }
+/** `focus`: the words selected (a note's words, or a whole text box). `picture`: Explain is about a picture or drawing, not words. `objects`: Explain is about several selected objects together. `tone`: the person's voice and tone, used by Explain and Ask alike. */
+export interface AskRequest { question: string; context: string[]; images: AskImage[]; instruction?: string; tone?: string; mode?: AskMode; focus?: string; picture?: boolean; objects?: boolean }
 export interface AskAnswer { text: string; sources: { title: string; url: string }[]; searched: boolean; model?: string }
 
 export type QuotaWindow = 'minute' | 'day' | 'none' | 'unknown';
@@ -37,15 +38,26 @@ const EXPLAIN_OBJECTS = 'The person selected several objects on their board (num
 /** Room for a long instruction plus a pasted voice guide (it was 2000 and cut instructions off). */
 export const MAX_INSTRUCTION = 30000;
 
+/** The person's voice and tone: how the answer sounds, never what it says. */
+export function toneText(tone: string | undefined) {
+  const own = (tone || '').trim().slice(0, MAX_INSTRUCTION);
+  return own ? `The person's own voice and tone. Write the whole answer in it, so it reads as if they wrote it. It changes only HOW the answer sounds (language, wording, tone), never WHAT it says: keep every fact, step and caution, and answer the question actually asked.\n${own}` : '';
+}
+
 /**
- * Explain only (Ask sends no system instruction). The person's own
- * instruction comes first and wins over the app's defaults (it used to come
- * last and lose to "reply concisely", so it looked ignored).
+ * Explain's system text. The person's own instruction comes first and wins
+ * over the app's defaults (it used to come last and lose to "reply
+ * concisely", so it looked ignored); their voice and tone follow it.
  */
-export function systemText(request: Pick<AskRequest, 'instruction' | 'picture' | 'objects'>) {
+export function systemText(request: Pick<AskRequest, 'instruction' | 'tone' | 'picture' | 'objects'>) {
   const own = (request.instruction || '').trim().slice(0, MAX_INSTRUCTION);
   return [own ? `The person's own instruction for HOW to answer (style, tone, length, format). Follow it over the defaults below. It never changes WHAT to answer: always answer the question actually asked.\n${own}` : '',
-    BASE, request.objects ? EXPLAIN_OBJECTS : request.picture ? EXPLAIN_PICTURE : EXPLAIN, DEFAULTS].filter(Boolean).join('\n\n');
+    toneText(request.tone), BASE, request.objects ? EXPLAIN_OBJECTS : request.picture ? EXPLAIN_PICTURE : EXPLAIN, DEFAULTS].filter(Boolean).join('\n\n');
+}
+
+/** Explain gets its full rules; Ask gets only the person's voice and tone, if any. */
+export function systemFor(request: AskRequest) {
+  return request.mode === 'explain' ? systemText(request) : toneText(request.tone);
 }
 
 /**
@@ -91,8 +103,9 @@ const FAST = true;
 
 export function geminiBody(request: AskRequest, search: boolean, model = '', step = 0) {
   const config = thinkingConfigs(model, FAST)[step];
+  const system = systemFor(request);
   return {
-    ...(request.mode === 'explain' ? { systemInstruction: { parts: [{ text: systemText(request) }] } } : {}),
+    ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
     contents: [{ role: 'user', parts: promptParts(request) }],
     ...(search ? { tools: [{ google_search: {} }] } : {}),
     ...(config ? { generationConfig: { thinkingConfig: config } } : {}),
