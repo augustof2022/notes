@@ -15,7 +15,7 @@ import type { AskImage } from '../lib/gemini';
 import { cleanSelection, LEARN_EDGE, LEARN_EVENT, LEARN_NODE, LEARN_SOURCE_LINE, learnBase, learnEdgeStyle, learnQuestion, placeRightOf, selectionNodeSize, selectionNodeText, type LearnSelection } from '../lib/explain-scene';
 import { connectionTarget, type ConnectionTarget } from '../lib/connection-targets';
 import { attachDiagramEdge, createObjectConnection } from '../lib/diagram-scene';
-import { FEYNMAN_INSTRUCTION, readAiInstruction, saveAiInstruction } from '../lib/ai-instruction';
+import { FEYNMAN_INSTRUCTION, readAiInstruction, readAiTone, saveAiInstruction, saveAiTone } from '../lib/ai-instruction';
 import { jotPlacement } from '../lib/jot-layout';
 import { applyRichText } from '../lib/rich-text-scene';
 import { clipboardRichDoc, readRichText, richDocText } from '../lib/rich-text';
@@ -81,8 +81,8 @@ export function AskAiTools({ api, root, client, owner, onMessage }: { api: Excal
    * sense they have there. With `object`, the whole selected object is what
    * it is about: its words, its picture, or a snapshot of a drawing. Notes
    * linked to it by any connector, or in the same frame, go along as
-   * background (see relatedContext). Ask is
-   * clean (no instruction); the saved instruction is for Explain only.
+   * background (see relatedContext). The saved instruction is for Explain
+   * only; the saved voice and tone go with both (added when sending).
    */
   async function learnRequest(ask: LearnSelection): Promise<Pending | null> {
     const elements = api.getSceneElements(), target = connectionTarget(elements, ask.sourceId), sourceId = target?.element.id || ask.sourceId;
@@ -186,7 +186,7 @@ export function AskAiTools({ api, root, client, owner, onMessage }: { api: Excal
     const controller = new AbortController(); abort.current = controller;
     try {
       if (next.learn && !next.learn.nodeId) next.learn.nodeId = addSelectionNode(next.learn) || undefined;
-      const answer = await askGemini(key, next.request, { signal: controller.signal, onText: setPreview });
+      const answer = await askGemini(key, { ...next.request, tone: readAiTone() }, { signal: controller.signal, onText: setPreview });
       if (next.learn) placeLearnAnswer(answerMarkdown(answer), next, answer.model || 'gemini'); else placeAnswer(answerMarkdown(answer), next, answer.model || 'gemini');
       pending.current = null;
       if (!answer.searched && next.request.mode !== 'explain') onMessage('Answered without Google Search (its free allowance may be used up), so it may miss recent facts.');
@@ -305,17 +305,26 @@ function learnData(next: Pending, model: string): LearnData {
   return { provider: 'gemini', model, question: next.request.question.slice(0, 500), at: new Date().toISOString(), ...(next.parentId ? { parentId: next.parentId } : {}) };
 }
 
-/** The standing instruction, sent with every Explain (Ask is clean); kept in this browser. */
-function InstructionField() {
-  // Saved as you type, so closing the dialog can never lose it.
-  const [text, setText] = useState(readAiInstruction);
-  const change = (value: string) => { setText(value); saveAiInstruction(value); };
+/** A long text setting saved in this browser as you type, so closing the dialog can never lose it. */
+function SavedTextField({ label, help, placeholder, read, save, example }: { label: string; help: string; placeholder: string; read: () => string; save: (text: string) => void; example?: { label: string; text: string } }) {
+  const [text, setText] = useState(read);
+  const change = (value: string) => { setText(value); save(value); };
   return <div className="ask-ai-instruction">
-    <label>Explain instruction<small>Sent with every Explain and followed over the app's own defaults. Ask sends no instruction: only what you selected and your prompt. Saved in this browser as you type.</small>
-      <textarea rows={8} maxLength={MAX_INSTRUCTION} value={text} placeholder="For example: explain like Feynman, plain words, one everyday picture." onChange={event => change(event.target.value)} /></label>
+    <label>{label}<small>{help}</small>
+      <textarea rows={8} maxLength={MAX_INSTRUCTION} value={text} placeholder={placeholder} onChange={event => change(event.target.value)} /></label>
     <p className={`ask-ai-instruction-count${text.length > MAX_INSTRUCTION * 0.9 ? ' near' : ''}`} aria-live="polite">{text.length.toLocaleString()} / {MAX_INSTRUCTION.toLocaleString()} characters</p>
-    {!text.trim() && <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => change(FEYNMAN_INSTRUCTION)}>Use Feynman style</button></div>}
+    {example && !text.trim() && <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => change(example.text)}>{example.label}</button></div>}
   </div>;
+}
+
+/** The standing instruction (Explain only) and the voice and tone (Explain and Ask). */
+function InstructionField() {
+  return <>
+    <SavedTextField label="Explain instruction" help="Sent with every Explain and followed over the app's own defaults: what to check, how to structure the answer. Saved in this browser as you type."
+      placeholder="For example: explain like Feynman, plain words, one everyday picture." read={readAiInstruction} save={saveAiInstruction} example={{ label: 'Use Feynman style', text: FEYNMAN_INSTRUCTION }} />
+    <SavedTextField label="Voice and tone" help="Sent with every Explain and every Ask, so answers sound like you. It changes only how answers sound, never what they say. Ask sends nothing else besides what you selected and your prompt. Saved in this browser as you type."
+      placeholder="For example: Taglish, calm, short sentences, 'natin' instead of 'ko'." read={readAiTone} save={saveAiTone} />
+  </>;
 }
 
 function AskAiDialog({ dialog, sealed, signedIn, pending, onClose, onGoogle, onMode, onAsk, onSetup, onUnlock, onForget, onRemove }: {

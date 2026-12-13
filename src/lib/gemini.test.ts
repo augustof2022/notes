@@ -142,7 +142,7 @@ it('explains selected words without search, with the person’s instruction firs
   expect(systemText({ instruction: `${'x'.repeat(2500)}END` })).toContain('END');
 });
 
-it('sends Ask clean: no system instruction, only the context, what was selected, and the prompt as typed', async () => {
+it('sends Ask clean when no tone is saved: no system instruction, only the context, what was selected, and the prompt as typed', async () => {
   const fetcher = vi.fn(() => reply(200, answer)) as unknown as typeof fetch;
   await askGemini('KEY', { question: 'Who uses it?', context: ['A note about 4Ps'], images: [], mode: 'ask', focus: 'PMT', instruction: 'Explain like Feynman.' }, { fetcher });
   const body = JSON.parse((fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls[0][1].body);
@@ -150,6 +150,25 @@ it('sends Ask clean: no system instruction, only the context, what was selected,
   expect(body.contents[0].parts).toEqual([{ text: 'Context:\nA note about 4Ps' }, { text: 'Selected:\nPMT' }, { text: 'Who uses it?' }]);
   expect(JSON.stringify(body)).not.toContain('Feynman');
   expect(body.tools).toEqual([{ google_search: {} }]);
+});
+
+it('sends the voice and tone with Ask as its only system text, and with Explain after the instruction', async () => {
+  const fetcher = vi.fn(() => reply(200, answer)) as unknown as typeof fetch;
+  const calls = (fetcher as unknown as ReturnType<typeof vi.fn>).mock.calls;
+  await askGemini('KEY', { question: 'Who uses it?', context: ['A note about 4Ps'], images: [], mode: 'ask', focus: 'PMT', instruction: 'Explain like Feynman.', tone: '{Taglish, calm, natin}' }, { fetcher });
+  const ask = JSON.parse(calls[0][1].body);
+  const askSystem: string = ask.systemInstruction.parts[0].text;
+  expect(askSystem.startsWith("The person's own voice and tone.")).toBe(true);
+  expect(askSystem).toContain('{Taglish, calm, natin}');
+  expect(askSystem).toContain('never WHAT it says');
+  expect(askSystem).not.toContain('Feynman');
+  expect(askSystem).not.toContain('Defaults');
+  expect(ask.contents[0].parts).toEqual([{ text: 'Context:\nA note about 4Ps' }, { text: 'Selected:\nPMT' }, { text: 'Who uses it?' }]);
+  await askGemini('KEY', { ...request, mode: 'explain', instruction: 'Explain like Feynman.', tone: '{Taglish, calm, natin}' }, { fetcher });
+  const explain: string = JSON.parse(calls[1][1].body).systemInstruction.parts[0].text;
+  expect(explain.indexOf('Explain like Feynman.')).toBeLessThan(explain.indexOf('{Taglish, calm, natin}'));
+  expect(explain.indexOf('{Taglish, calm, natin}')).toBeLessThan(explain.indexOf('Defaults'));
+  expect(systemText({ tone: '   ' })).not.toContain('voice and tone');
 });
 
 it('remembers a route that hit its limit, so the next question goes straight to one that answers', async () => {
